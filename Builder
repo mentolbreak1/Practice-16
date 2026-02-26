@@ -1,0 +1,573 @@
+"""
+Система оформления заказа кофе с использованием шаблона Builder.
+Позволяет пошагово собирать заказ с валидацией и расчетом цены.
+"""
+
+from dataclasses import dataclass
+from typing import Tuple, Optional, List, Dict, Final
+from enum import Enum
+
+
+class Base(Enum):
+    """Типы основы кофе"""
+    ESPRESSO = "espresso"
+    AMERICANO = "americano"
+    LATTE = "latte"
+    CAPPUCCINO = "cappuccino"
+
+
+class Size(Enum):
+    """Размеры напитка"""
+    SMALL = "small"
+    MEDIUM = "medium"
+    LARGE = "large"
+
+
+class Milk(Enum):
+    """Типы молока"""
+    NONE = "none"
+    WHOLE = "whole"
+    SKIM = "skim"
+    OAT = "oat"
+    SOY = "soy"
+
+
+@dataclass(frozen=True)
+class CoffeeOrder:
+    """
+    Неизменяемый объект заказа кофе.
+    
+    Атрибуты:
+        base: Основа напитка
+        size: Размер
+        milk: Тип молока
+        syrups: Кортеж сиропов
+        sugar: Количество ложек сахара
+        iced: Со льдом или нет
+        price: Итоговая цена
+        description: Человекочитаемое описание
+    """
+    base: Base
+    size: Size
+    milk: Milk = Milk.NONE
+    syrups: Tuple[str, ...] = tuple()
+    sugar: int = 0
+    iced: bool = False
+    price: float = 0.0
+    description: str = ""
+
+    def __str__(self) -> str:
+        """Возвращает описание заказа или краткую строку с ценой."""
+        if self.description:
+            return f"{self.description} — {self.price:.2f} руб."
+        return f"Заказ кофе — {self.price:.2f} руб."
+
+
+class CoffeeOrderBuilder:
+    """
+    Fluent Builder для создания заказов кофе с валидацией и расчетом цены.
+    
+    Позволяет пошагово настраивать напиток и собирает итоговый заказ.
+    Все цены и ограничения заданы как константы класса.
+    
+    Ограничения:
+        - Сахар: от 0 до 5 ложек
+        - Сиропы: максимум 4, дубликаты игнорируются
+        - Обязательные поля: base и size
+    """
+    
+    # Константы цен и ограничений
+    BASE_PRICES: Final[Dict[Base, float]] = {
+        Base.ESPRESSO: 200.0,
+        Base.AMERICANO: 250.0,
+        Base.LATTE: 300.0,
+        Base.CAPPUCCINO: 320.0,
+    }
+    
+    SIZE_MULTIPLIERS: Final[Dict[Size, float]] = {
+        Size.SMALL: 1.0,
+        Size.MEDIUM: 1.2,
+        Size.LARGE: 1.4,
+    }
+    
+    MILK_PRICES: Final[Dict[Milk, float]] = {
+        Milk.NONE: 0.0,
+        Milk.WHOLE: 30.0,
+        Milk.SKIM: 30.0,
+        Milk.OAT: 60.0,
+        Milk.SOY: 50.0,
+    }
+    
+    SYRUP_PRICE: Final[float] = 40.0
+    ICE_PRICE: Final[float] = 0.2
+    
+    MAX_SUGAR: Final[int] = 5
+    MAX_SYRUP_COUNT: Final[int] = 4
+
+    def __init__(self) -> None:
+        """Инициализирует билдер с значениями по умолчанию."""
+        self.reset()
+
+    def reset(self) -> None:
+        """Сбрасывает состояние билдера к значениям по умолчанию."""
+        self._base: Optional[Base] = None
+        self._size: Optional[Size] = None
+        self._milk: Milk = Milk.NONE
+        self._syrups: List[str] = []
+        self._sugar: int = 0
+        self._iced: bool = False
+
+    def set_base(self, base: str) -> 'CoffeeOrderBuilder':
+        """
+        Устанавливает основу напитка.
+        
+        Args:
+            base: Название основы (espresso, americano, latte, cappuccino)
+        
+        Returns:
+            self для текучего интерфейса
+            
+        Raises:
+            ValueError: если указано недопустимое значение
+        """
+        try:
+            self._base = Base(base.lower())
+        except ValueError:
+            valid_bases = [b.value for b in Base]
+            raise ValueError(f"Недопустимая основа. Допустимо: {valid_bases}")
+        return self
+
+    def set_size(self, size: str) -> 'CoffeeOrderBuilder':
+        """
+        Устанавливает размер напитка.
+        
+        Args:
+            size: Размер (small, medium, large)
+        
+        Returns:
+            self для текучего интерфейса
+            
+        Raises:
+            ValueError: если указан недопустимый размер
+        """
+        try:
+            self._size = Size(size.lower())
+        except ValueError:
+            valid_sizes = [s.value for s in Size]
+            raise ValueError(f"Недопустимый размер. Допустимо: {valid_sizes}")
+        return self
+
+    def set_milk(self, milk: str) -> 'CoffeeOrderBuilder':
+        """
+        Устанавливает тип молока.
+        
+        Args:
+            milk: Тип молока (none, whole, skim, oat, soy)
+        
+        Returns:
+            self для текучего интерфейса
+            
+        Raises:
+            ValueError: если указан недопустимый тип
+        """
+        try:
+            self._milk = Milk(milk.lower())
+        except ValueError:
+            valid_milks = [m.value for m in Milk]
+            raise ValueError(f"Недопустимый тип молока. Допустимо: {valid_milks}")
+        return self
+
+    def add_syrup(self, name: str) -> 'CoffeeOrderBuilder':
+        """
+        Добавляет сироп. Игнорирует дубликаты.
+        
+        Args:
+            name: Название сиропа
+        
+        Returns:
+            self для текучего интерфейса
+        """
+        if name not in self._syrups and len(self._syrups) < self.MAX_SYRUP_COUNT:
+            self._syrups.append(name)
+        return self
+
+    def set_sugar(self, teaspoons: int) -> 'CoffeeOrderBuilder':
+        """
+        Устанавливает количество сахара.
+        
+        Args:
+            teaspoons: Количество чайных ложек сахара
+        
+        Returns:
+            self для текучего интерфейса
+            
+        Raises:
+            ValueError: если количество вне допустимого диапазона
+        """
+        if not 0 <= teaspoons <= self.MAX_SUGAR:
+            raise ValueError(f"Количество сахара должно быть от 0 до {self.MAX_SUGAR}")
+        self._sugar = teaspoons
+        return self
+
+    def set_iced(self, iced: bool = True) -> 'CoffeeOrderBuilder':
+        """
+        Устанавливает признак "со льдом".
+        
+        Args:
+            iced: True для холодного напитка, False для горячего
+        
+        Returns:
+            self для текучего интерфейса
+        """
+        self._iced = iced
+        return self
+
+    def clear_extras(self) -> 'CoffeeOrderBuilder':
+        """
+        Сбрасывает все добавки (молоко, сиропы, сахар, лед).
+        
+        Returns:
+            self для текучего интерфейса
+        """
+        self._milk = Milk.NONE
+        self._syrups.clear()
+        self._sugar = 0
+        self._iced = False
+        return self
+
+    def _calculate_price(self) -> float:
+        """
+        Вычисляет итоговую цену на основе текущих параметров.
+        
+        Returns:
+            Итоговая цена
+        """
+        base_price = self.BASE_PRICES[self._base]
+        size_multiplier = self.SIZE_MULTIPLIERS[self._size]
+        
+        # Базовая цена с учетом размера
+        price = base_price * size_multiplier
+        
+        # Добавки
+        price += self.MILK_PRICES[self._milk]
+        price += len(self._syrups) * self.SYRUP_PRICE
+        if self._iced:
+            price += self.ICE_PRICE
+            
+        return price
+
+    def _generate_description(self) -> str:
+        """
+        Генерирует человекочитаемое описание заказа.
+        
+        Returns:
+            Строка с описанием
+        """
+        parts = [self._size.value, self._base.value]
+        
+        if self._milk != Milk.NONE:
+            parts.append(f"with {self._milk.value} milk")
+        
+        if self._syrups:
+            syrup_list = ", ".join(self._syrups)
+            parts.append(f"+{syrup_list} syrup")
+        
+        if self._iced:
+            parts.append("(iced)")
+        
+        if self._sugar > 0:
+            sugar_word = "tsp" if self._sugar == 1 else "tsp"
+            parts.append(f"{self._sugar} {sugar_word} sugar")
+        
+        return " ".join(parts)
+
+    def build(self) -> CoffeeOrder:
+        """
+        Создает объект заказа на основе текущего состояния.
+        
+        Returns:
+            CoffeeOrder с текущими параметрами
+            
+        Raises:
+            ValueError: если не указаны обязательные поля или нарушены ограничения
+        """
+        # Проверка обязательных полей
+        if self._base is None:
+            raise ValueError("Не указана основа напитка (base)")
+        if self._size is None:
+            raise ValueError("Не указан размер напитка (size)")
+        
+        # Проверка ограничений
+        if self._sugar > self.MAX_SUGAR:
+            raise ValueError(f"Сахар не может превышать {self.MAX_SUGAR} ложек")
+        if len(self._syrups) > self.MAX_SYRUP_COUNT:
+            raise ValueError(f"Количество сиропов не может превышать {self.MAX_SYRUP_COUNT}")
+        
+        # Создаем неизменяемый заказ
+        order = CoffeeOrder(
+            base=self._base,
+            size=self._size,
+            milk=self._milk,
+            syrups=tuple(self._syrups),
+            sugar=self._sugar,
+            iced=self._iced,
+            price=self._calculate_price(),
+            description=self._generate_description()
+        )
+        
+        return order
+
+
+# ============= ТЕСТЫ =============
+
+def test_basic_order():
+    """Тест базового заказа с опциями."""
+    builder = CoffeeOrderBuilder()
+    
+    order = (builder
+             .set_base("latte")
+             .set_size("medium")
+             .set_milk("oat")
+             .add_syrup("vanilla")
+             .add_syrup("caramel")
+             .set_sugar(2)
+             .set_iced()
+             .build())
+    
+    # Проверка типов и значений
+    assert order.base == Base.LATTE
+    assert order.size == Size.MEDIUM
+    assert order.milk == Milk.OAT
+    assert order.syrups == ("vanilla", "caramel")
+    assert order.sugar == 2
+    assert order.iced is True
+    assert order.price > 0
+    assert "medium latte with oat milk +vanilla, caramel syrup (iced) 2 tsp sugar" in order.description
+    
+    print("✓ Тест базового заказа пройден")
+
+
+def test_builder_reuse():
+    """Тест переиспользования билдера."""
+    builder = CoffeeOrderBuilder()
+    
+    # Первый заказ
+    order1 = (builder
+              .set_base("espresso")
+              .set_size("small")
+              .set_milk("whole")
+              .add_syrup("vanilla")
+              .build())
+    
+    # Второй заказ на основе того же билдера
+    order2 = (builder
+              .set_base("latte")
+              .set_size("large")
+              .clear_extras()
+              .set_iced()
+              .build())
+    
+    # Проверка, что заказы разные
+    assert order1.base != order2.base
+    assert order1.size != order2.size
+    assert order1.milk != order2.milk
+    assert order1.syrups != order2.syrups
+    assert order1.iced != order2.iced
+    assert order1.price != order2.price
+    
+    print("✓ Тест переиспользования билдера пройден")
+
+
+def test_validation():
+    """Тест валидации обязательных полей и ограничений."""
+    builder = CoffeeOrderBuilder()
+    
+    # Тест отсутствия base
+    try:
+        builder.set_size("medium").build()
+        assert False, "Должно быть исключение при отсутствии base"
+    except ValueError as e:
+        assert "основа" in str(e).lower()
+    
+    # Тест отсутствия size
+    builder.reset()
+    try:
+        builder.set_base("latte").build()
+        assert False, "Должно быть исключение при отсутствии size"
+    except ValueError as e:
+        assert "размер" in str(e).lower()
+    
+    # Тест превышения сахара
+    builder.reset()
+    try:
+        (builder
+         .set_base("latte")
+         .set_size("medium")
+         .set_sugar(6)
+         .build())
+        assert False, "Должно быть исключение при сахаре > 5"
+    except ValueError as e:
+        assert "сахара" in str(e).lower()
+    
+    # Тест превышения количества сиропов
+    builder.reset()
+    try:
+        (builder
+         .set_base("latte")
+         .set_size("medium")
+         .add_syrup("vanilla")
+         .add_syrup("caramel")
+         .add_syrup("hazelnut")
+         .add_syrup("coconut")
+         .add_syrup("almond")  # пятый сироп
+         .build())
+        assert False, "Должно быть исключение при > 4 сиропов"
+    except ValueError as e:
+        assert "сиропов" in str(e).lower()
+    
+    print("✓ Тест валидации пройден")
+
+
+def test_syrup_duplicates():
+    """Тест, что дубликаты сиропов не учитываются."""
+    builder = CoffeeOrderBuilder()
+    
+    order = (builder
+             .set_base("latte")
+             .set_size("medium")
+             .add_syrup("vanilla")
+             .add_syrup("vanilla")  # дубликат
+             .add_syrup("caramel")
+             .add_syrup("caramel")  # дубликат
+             .build())
+    
+    assert len(order.syrups) == 2
+    assert order.syrups == ("vanilla", "caramel")
+    
+    print("✓ Тест дубликатов сиропов пройден")
+
+
+def test_ice_price():
+    """Тест, что добавление льда увеличивает цену."""
+    builder = CoffeeOrderBuilder()
+    
+    # Заказ без льда
+    hot_order = (builder
+                 .set_base("latte")
+                 .set_size("medium")
+                 .build())
+    
+    builder.reset()
+    
+    # Заказ со льдом
+    iced_order = (builder
+                  .set_base("latte")
+                  .set_size("medium")
+                  .set_iced()
+                  .build())
+    
+    assert iced_order.price > hot_order.price
+    assert abs(iced_order.price - hot_order.price - CoffeeOrderBuilder.ICE_PRICE) < 0.001
+    
+    print("✓ Тест цены за лед пройден")
+
+
+def test_description_format():
+    """Тест формата описания."""
+    builder = CoffeeOrderBuilder()
+    
+    # Заказ с молоком по умолчанию (none) - не должно быть в описании
+    order1 = (builder
+              .set_base("espresso")
+              .set_size("small")
+              .build())
+    assert "none" not in order1.description
+    assert order1.description == "small espresso"
+    
+    builder.reset()
+    
+    # Заказ со всеми опциями
+    order2 = (builder
+              .set_base("cappuccino")
+              .set_size("large")
+              .set_milk("soy")
+              .add_syrup("hazelnut")
+              .set_sugar(1)
+              .set_iced()
+              .build())
+    
+    expected_parts = ["large", "cappuccino", "with soy milk", "+hazelnut syrup", "(iced)", "1 tsp sugar"]
+    for part in expected_parts:
+        assert part in order2.description
+    
+    print("✓ Тест формата описания пройден")
+
+
+def test_order_immutability():
+    """Тест, что заказы неизменяемы."""
+    builder = CoffeeOrderBuilder()
+    
+    order = (builder
+             .set_base("latte")
+             .set_size("medium")
+             .build())
+    
+    # Проверка, что заказ - dataclass с frozen=True
+    try:
+        order.price = 1000.0
+        assert False, "Должно быть исключение при попытке изменить заказ"
+    except Exception:
+        pass
+    
+    print("✓ Тест неизменяемости заказа пройден")
+
+
+if __name__ == "__main__":
+    print("Запуск тестов CoffeeOrderBuilder...")
+    print("=" * 40)
+    
+    test_basic_order()
+    test_builder_reuse()
+    test_validation()
+    test_syrup_duplicates()
+    test_ice_price()
+    test_description_format()
+    test_order_immutability()
+    
+    print("=" * 40)
+    print("Все тесты успешно пройдены! ✓")
+    
+    # Демонстрация работы
+    print("\nПримеры заказов:")
+    print("-" * 40)
+    
+    builder = CoffeeOrderBuilder()
+    
+    # Пример 1: Классический эспрессо
+    espresso = (builder
+                .set_base("espresso")
+                .set_size("small")
+                .build())
+    print(espresso)
+    
+    # Пример 2: Большой латте с овсяным молоком
+    builder.reset()
+    latte = (builder
+             .set_base("latte")
+             .set_size("large")
+             .set_milk("oat")
+             .set_sugar(1)
+             .build())
+    print(latte)
+    
+    # Пример 3: Холодный капучино с сиропами
+    builder.reset()
+    iced_cappuccino = (builder
+                       .set_base("cappuccino")
+                       .set_size("medium")
+                       .set_milk("soy")
+                       .add_syrup("vanilla")
+                       .add_syrup("caramel")
+                       .set_iced()
+                       .build())
+    print(iced_cappuccino)
